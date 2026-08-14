@@ -1,0 +1,347 @@
+================================================================
+ SERVERLESS e-LEARNING APP USING KNOWLEDGE BASE FOR BEDROCK
+ Complete Build Steps
+================================================================
+Region : us-east-1
+Account ID : 637423369471
+Architecture: API Gateway -> Lambda -> Bedrock Knowledge Base (RAG)
+              Knowledge Base = S3 PDFs + Amazon Titan + OpenSearch
+================================================================
+
+
+----------------------------------------------------------------
+STEP 1 - UPLOAD PDF DOCUMENTS TO S3
+----------------------------------------------------------------
+1. Go to AWS Console -> S3 -> Create Bucket
+   - Bucket name    : "elearning-knowledgebase-docs" (must be unique)
+   - Region         : us-east-1
+   - Block all public access: ON (keep default)
+   - Click "Create Bucket"
+
+2. Open the bucket -> Click "Upload"
+3. Upload all 7 PDF files from local S3Docs/ folder:
+   - Amazon EBS FAQs Amazon Web Services.pdf
+   - Amazon EC2 FAQs.pdf
+   - Amazon Elastic Container Service FAQs.pdf
+   - Amazon Simple Storage Service.pdf
+   - AWS Certified Solutions Architect Associate Exam Guide.pdf
+   - AWS Lambda FAQs.pdf
+   - Ramp Up Guide Architect.pdf
+4. Click "Upload" and wait for completion
+
+
+----------------------------------------------------------------
+STEP 2 - ENABLE BEDROCK MODEL ACCESS
+----------------------------------------------------------------
+1. Go to AWS Console -> Amazon Bedrock -> Model Access
+2. Click "Manage model access"
+3. Enable the following models:
+   - Anthropic Claude Haiku 4.5  (for inference)
+   - Amazon Titan Text Embeddings V2  (for embedding PDFs)
+4. Click "Save changes"
+5. Wait for status to show "Access granted" for both models
+   (usually takes a few seconds to a few minutes)
+
+
+----------------------------------------------------------------
+STEP 3 - CREATE KNOWLEDGE BASE IN AMAZON BEDROCK
+----------------------------------------------------------------
+1. Go to AWS Console -> Amazon Bedrock -> Knowledge Bases -> self managed kb
+2. Click "Create Knowledge Base"
+
+--- Knowledge Base Details ---
+3. Name          : elearning-kb
+   Description   : Knowledge base for elearning app using AWS PDF docs
+   IAM Role      : Create and use a new service role (let AWS auto-create)
+   Click "Next"
+
+--- Configure Data Source ---
+4. Data source name : elearning-s3-source
+   Data source type : Amazon S3
+   S3 URI           : Browse and select your bucket "elearning-knowledgebase-docs"
+   Click "Next"
+
+--- Select Embeddings Model ---
+5. Embeddings model : Titan Embeddings G1 - Text  v1.2 // Amazon Titan Text Embeddings V2
+   Vector dimensions : 1024 (default)
+   Click "Next"
+
+--- Configure Vector Store ---
+6. Vector store / Vector database (( Quick create a new vector store - Recommended )): Amazon OpenSearch Serverless - new (auto-created by AWS)
+   Click "Next"
+
+7. Review all settings -> Click "Create Knowledge Base"
+   Wait 2-5 minutes for creation to complete. ✅
+
+
+8. IMPORTANT - Copy the Knowledge Base ID shown on the overview page
+   Format: 10 alphanumeric characters (e.g. BM8XRUDITH)
+   You will need this in the Lambda function.
+
+--- Sync the Data Source ---
+9. Inside the Knowledge Base -> click on the Data Source
+10. Click "Sync" button
+11. Wait for sync status to show "Ready"
+    (This chunks and embeds all PDFs into OpenSearch)
+
+    Sync completed for data source - 'knowledge-base-quick-start-76y69-data-source'
+
+--- Test the Knowledge Base ---
+12. Click "Test Knowledge Base" button on the right panel
+13. Type: "What is Amazon EBS?"
+14. Verify you get a meaningful answer from the PDFs
+
+
+----------------------------------------------------------------
+STEP 4 - CREATE THE LAMBDA FUNCTION
+----------------------------------------------------------------
+1. Go to AWS Console -> Lambda -> Create Function
+2. Select "Author from scratch"
+3. Fill in:
+   - Function name : elearning-lambda
+   - Runtime       : Python 3.12
+   - Architecture  : x86_64
+   - Region        : us-east-1
+4. Click "Create Function"
+
+--- Paste the Code ---
+5. In the Code tab, delete all default code
+6. Paste the following code:
+
+---------- lambda_function.py ----------
+import json
+import boto3
+
+# Create client connection with Bedrock Knowledge Base
+client_bedrock_knowledgebase = boto3.client('bedrock-agent-runtime', region_name='us-east-1')
+
+def lambda_handler(event, context):
+    # Store the user prompt
+    print(event['prompt'])
+    user_prompt = event['prompt']
+
+    # Use RetrieveAndGenerate API
+    client_knowledgebase = client_bedrock_knowledgebase.retrieve_and_generate(
+        input={
+            'text': user_prompt
+        },
+        retrieveAndGenerateConfiguration={
+            'type': 'KNOWLEDGE_BASE',
+            'knowledgeBaseConfiguration': {
+                'knowledgeBaseId': 'KKB7NGSI5P', # chnage knowledge base ID here.
+                'modelArn': 'arn:aws:bedrock:us-east-1:637423369471:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0'
+            }
+        }
+    )
+
+    response_kbase_final = client_knowledgebase['output']['text']
+    return {
+        'statusCode': 200,
+        'body': response_kbase_final
+    }
+----------------------------------------
+
+7. Click "Deploy"
+
+--- Increase Timeout ---
+8. Go to Configuration -> General Configuration -> Edit
+9. Change Timeout from 3 sec -> 30 sec
+10. Click "Save"
+
+--- Add Bedrock Permissions ---
+11. Go to Configuration -> Permissions
+12. Click the Execution Role link (opens IAM in new tab)
+13. Click "Add permissions" -> "Attach policies"
+14. Search for: AmazonBedrockFullAccess
+15. Select it and click "Add permissions"
+
+--- Test Lambda ---
+16. Go to Test tab in Lambda
+17. Create new test event:
+    Event name: TestPrompt
+    Event JSON:
+    {
+        "prompt": "What is Amazon EBS?"
+    }
+18. Click "Test"
+19. Expected result:
+    {
+        "statusCode": 200,
+        "body": "Amazon EBS (Elastic Block Store) is..."
+    }
+
+
+----------------------------------------------------------------
+STEP 5 - CREATE API GATEWAY
+----------------------------------------------------------------
+1. Go to AWS Console -> API Gateway -> Create API
+2. Choose "REST API" -> Click "Build"
+3. Select:
+   - New API
+   - API name    : elearning-api
+   - Description : API for elearning serverless app
+   - Endpoint type: Regional
+4. Click "Create API"
+
+--- Create Resource ---
+5. In Resources panel, click "Actions" -> "Create Resource"
+   - Resource Name : query
+   - Resource Path : /query
+   - Enable API Gateway CORS: checked (optional but recommended)
+6. Click "Create Resource"
+
+--- Create POST Method ---
+7. Select /query resource
+8. Click "Actions" -> "Create Method" -> Select "POST" -> click tick
+9. Integration setup:
+   - Integration type  : Lambda Function
+   - Lambda Region     : us-east-1
+   - Lambda Function   : elearning-lambda
+10. Click "Save" -> Click "OK" to grant permission
+
+--- Add Mapping Template ---
+11. Click on "Integration Request"
+12. Scroll down to "Mapping Templates"
+13. Click "Add mapping template"
+14. Content-Type: application/json -> click tick
+15. Select "Never" for Request body passthrough
+16. Paste this mapping template:
+    {
+        "prompt": "$input.params('prompt')"
+    }
+
+17. Click "Save"
+
+--- Deploy API ---
+18. Click "Actions" -> "Deploy API"
+19. Deployment stage: [New Stage]
+    Stage name: prod
+20. Click "Deploy"
+21. Copy the Invoke URL shown at the top
+    Format: https://xxxxxxxxxx.execute-api.us-east-1.amazonaws.com/prod
+
+
+----------------------------------------------------------------
+STEP 6 - TEST END TO END
+----------------------------------------------------------------
+
+--- Option A: API Gateway Test Console ---
+1. Go to API Gateway -> elearning-api -> /query -> POST
+2. Click "Test"
+3. Request Body:
+   {
+       "prompt": "Which EBS volume to use for high IOPS?"
+        prompt="How quickly will systems be running?"
+   }
+4. Click "Test" and verify response
+
+--- Option B: Postman ---
+1. Method  : POST
+2. URL     : https://xxxxxxxxxx.execute-api.us-east-1.amazonaws.com/prod/query
+3. Headers : Content-Type: application/json
+4. Body (raw JSON):
+   {
+       "prompt": "Which EBS volume to use for high IOPS?"
+   }
+5. Click "Send"
+
+--- Option C: curl ---
+curl -X POST https://xxxxxxxxxx.execute-api.us-east-1.amazonaws.com/prod/query \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Which EBS volume to use for high IOPS?"}'
+
+--- Expected Response ---
+{
+    "statusCode": 200,
+    "body": "For high IOPS workloads, you should use io1 or io2 EBS volumes..."
+}
+
+
+----------------------------------------------------------------
+TROUBLESHOOTING
+----------------------------------------------------------------
+
+ISSUE: Response body = "Sorry, I am unable to assist you with this request."
+FIX  :
+  1. Go to Bedrock -> Knowledge Bases -> BM8XRUDITH
+  2. Check Data Source sync status - must be "Ready"
+  3. If not synced, click "Sync" and wait
+  4. Test directly in "Test Knowledge Base" panel first
+  5. Verify PDFs are uploaded in S3 bucket
+
+ISSUE: Lambda timeout error
+FIX  : Increase Lambda timeout to 30 seconds
+       Configuration -> General Configuration -> Edit -> Timeout = 30s
+
+ISSUE: AccessDeniedException in Lambda logs
+FIX  : Attach AmazonBedrockFullAccess policy to Lambda execution role
+       Configuration -> Permissions -> Role -> Add permissions
+
+ISSUE: KeyError 'prompt' in Lambda
+FIX  : Add mapping template in API Gateway Integration Request
+       Content-Type: application/json
+       Template: { "prompt": "$input.path('$.prompt')" }
+
+ISSUE: CORS error when calling from browser
+FIX  : In API Gateway -> /query -> Actions -> Enable CORS -> Deploy again
+
+
+----------------------------------------------------------------
+ARCHITECTURE SUMMARY
+----------------------------------------------------------------
+
+User
+ |
+ | HTTP POST {"prompt": "..."}
+ v
+API Gateway (elearning-api) [us-east-1]
+ |
+ | Event: {"prompt": "..."}  [via mapping template]
+ v
+AWS Lambda (elearning-lambda) [Python 3.12]
+ |
+ | retrieve_and_generate API call
+ v
+Amazon Bedrock - Knowledge Base (BM8XRUDITH)
+ |                    |
+ | Context            | Semantic search
+ v                    v
+Claude Haiku 4.5    Amazon OpenSearch Serverless
+(Inference)         (Vector Store)
+                         |
+                         | Chunked embeddings
+                         v
+                    Amazon Titan Embeddings V2
+                         |
+                         | Source documents
+                         v
+                    Amazon S3 (elearning-knowledgebase-docs)
+                    [7 AWS PDF documents]
+ |
+ | Generated answer
+ v
+Lambda returns {"statusCode": 200, "body": "answer..."}
+ |
+ v
+API Gateway returns response to User
+
+
+----------------------------------------------------------------
+KEY CONFIGURATION VALUES
+----------------------------------------------------------------
+AWS Account ID       : 637423369471
+Region               : us-east-1
+S3 Bucket            : elearning-knowledgebase-docs
+Knowledge Base ID    : BM8XRUDITH
+Lambda Function      : elearning-lambda
+Lambda Runtime       : Python 3.12
+Lambda Timeout       : 30 seconds
+API Gateway Name     : elearning-api
+API Stage            : prod
+Embeddings Model     : Amazon Titan Text Embeddings V2
+Inference Model      : us.anthropic.claude-haiku-4-5-20251001-v1:0
+Model ARN            : arn:aws:bedrock:us-east-1:637423369471:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0
+
+================================================================
+END OF STEPS
+================================================================

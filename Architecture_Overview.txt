@@ -1,0 +1,37 @@
+### Architecture Overview (RAG Pattern)
+
+#### **1. Data Layer (Knowledge Base)**
+
+* PDF documents are stored in an **Amazon S3 Bucket** (AWS FAQ/Guide PDFs in the `S3Docs/` folder).
+* PDF documents are **chunked** into smaller text segments for efficient retrieval.
+* Each text chunk is converted into **vector embeddings** using the **Amazon Titan Embeddings Model**.
+* The generated embeddings are stored in **Amazon OpenSearch** as a **Vector Store**.
+* This forms the **Amazon Bedrock Knowledge Base**, which is used to retrieve relevant information during queries.
+
+#### **2. Request Flow**
+
+1. The **User** submits a query (e.g., *"Which EBS volume should I use for high IOPS?"*).
+2. The request is sent to **Amazon API Gateway**.
+3. **API Gateway** triggers an **AWS Lambda** function.
+4. The **Lambda** function invokes the **Amazon Bedrock RetrieveAndGenerate API** with the user's prompt.
+5. The **Knowledge Base** performs a **semantic search** in **Amazon OpenSearch** to retrieve the most relevant document chunks.
+6. The retrieved **context** is combined with the user's prompt.
+7. The combined input is sent to the **Claude Foundation Model (FM)** on **Amazon Bedrock**.
+8. Claude generates a response that is **grounded in the retrieved AWS documentation**.
+9. The generated response is returned through **Lambda → API Gateway → User**.
+
+#### **3. RAG (Retrieval-Augmented Generation) Benefits**
+
+* Retrieves relevant information from your own AWS documentation before generating a response.
+* Produces **accurate and context-aware** answers.
+* Reduces hallucinations by grounding responses in trusted documents.
+* Keeps responses aligned with the latest documents stored in your knowledge base.
+
+#### **4. Existing Project Components**
+
+* **`S3Docs/`** directory containing the source PDF documents.
+* **`lambda_function.py`** starter file for implementing the backend logic.
+* **Amazon S3** for document storage.
+* **Amazon OpenSearch** for vector storage and semantic search.
+* **Amazon Bedrock Knowledge Base** integrated with the **RetrieveAndGenerate API**.
+* **Amazon API Gateway** and **AWS Lambda** for handling user requests and responses.

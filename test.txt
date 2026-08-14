@@ -1,0 +1,21 @@
+{
+    "prompt": "Which EBS volume to use for high IOPS?"
+}
+
+
+
+{
+    "prompt": "What is Amazon ECR?"
+}
+
+
+
+{
+    "prompt": "How can I get started with Amazon EC2?"
+}
+
+
+{
+    "prompt": "What is Amazon EBS?"
+}
+
