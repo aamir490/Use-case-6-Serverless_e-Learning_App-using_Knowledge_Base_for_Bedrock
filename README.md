@@ -91,8 +91,9 @@ This is the core idea behind **Retrieval-Augmented Generation (RAG)**.
 # 🏗️ Architecture
 
 <p align="center">
-  <img src="./images/Architecture.png" alt="Serverless eLearning RAG Architecture" width="100%">
+  <img src="./ELEARNING_26JUNE2025/images/new_Architecture.png" alt="Serverless eLearning RAG Architecture" width="100%">
 </p>
+
 The architecture can be understood as **two separate flows**:
 
 1. **Document Ingestion Flow**
